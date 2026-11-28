@@ -1,0 +1,1125 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Шахи з ШІ-Тренером</title>
+  <style>
+    :root {
+      --bg-main: #262421;
+      --bg-panel: #302e2b;
+      --bg-card: #211f1c;
+      --text-main: #f1f1f1;
+      --text-muted: #b0aba3;
+      --accent: #81b64c;
+      --accent-hover: #96c95d;
+      --sq-light: #eeeed2;
+      --sq-dark: #769656;
+      --sq-select: rgba(255, 255, 51, 0.55);
+      --sq-last: rgba(245, 246, 130, 0.48);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+
+    .app-container {
+      display: flex;
+      gap: 20px;
+      max-width: 1140px;
+      width: 100%;
+      align-items: flex-start;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    /* Ліва частина: Eval Bar + Дошка */
+    .board-section {
+      display: flex;
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    .eval-bar-wrap {
+      width: 30px;
+      height: min(82vw, 560px);
+      background: #1a1917;
+      border-radius: 6px;
+      overflow: hidden;
+      position: relative;
+      border: 1px solid #444;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .eval-bar-wrap.flipped {
+      justify-content: flex-start;
+    }
+
+    .eval-fill {
+      width: 100%;
+      height: 50%;
+      background: #f3f3f3;
+      transition: height 0.45s ease;
+    }
+
+    .eval-text {
+      position: absolute;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 2px;
+      z-index: 2;
+      color: #fff;
+      text-shadow: 0 1px 2px #000;
+      top: 4px;
+    }
+
+    .board-wrapper {
+      position: relative;
+      width: min(82vw, 560px);
+      height: min(82vw, 560px);
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      user-select: none;
+    }
+
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      width: 100%;
+      height: 100%;
+    }
+
+    .square {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .square.light { background: var(--sq-light); color: var(--sq-dark); }
+    .square.dark { background: var(--sq-dark); color: var(--sq-light); }
+
+    .square.last-move::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--sq-last);
+      pointer-events: none;
+    }
+
+    .square.selected::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--sq-select);
+      pointer-events: none;
+    }
+
+    .square.in-check {
+      background: radial-gradient(circle, #ff3b3b 0%, #c70000 65%, transparent 100%) !important;
+    }
+
+    .coord-rank {
+      position: absolute;
+      top: 3px;
+      left: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+
+    .coord-file {
+      position: absolute;
+      bottom: 2px;
+      right: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+
+    .legal-dot {
+      width: 28%;
+      height: 28%;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.22);
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .legal-capture {
+      position: absolute;
+      inset: 6%;
+      border-radius: 50%;
+      border: 5px solid rgba(0, 0, 0, 0.22);
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    .piece {
+      width: 86%;
+      height: 86%;
+      z-index: 4;
+      cursor: grab;
+      transition: transform 0.08s ease;
+    }
+    .piece:active { cursor: grabbing; transform: scale(1.06); }
+
+    .move-badge {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      color: #fff;
+      z-index: 12;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+      pointer-events: none;
+    }
+    .badge-best, .badge-great { background: #81b64c; }
+    .badge-good { background: #5c9e31; }
+    .badge-inaccuracy { background: #f0c15c; color: #1a1a1a; }
+    .badge-mistake { background: #e6912c; }
+    .badge-blunder { background: #ca3431; }
+
+    #arrow-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    /* Права панель: ШІ Тренер + Чат + Історія + Статистика */
+    .side-panel {
+      width: 410px;
+      max-width: 100%;
+      background: var(--bg-panel);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      min-height: 560px;
+    }
+
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #444;
+      padding-bottom: 10px;
+    }
+    .header-row h1 { font-size: 19px; display: flex; align-items: center; gap: 8px; }
+    .engine-tag {
+      font-size: 11px;
+      background: #42403d;
+      color: var(--text-muted);
+      padding: 3px 8px;
+      border-radius: 12px;
+    }
+
+    /* Блок тренера */
+    .coach-box {
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 12px 14px;
+      border-left: 4px solid var(--accent);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .coach-box.code-inaccuracy { border-left-color: #f0c15c; }
+    .coach-box.code-mistake { border-left-color: #e6912c; }
+    .coach-box.code-blunder { border-left-color: #ca3431; }
+
+    .coach-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .coach-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: #3d3b37;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 19px;
+      flex-shrink: 0;
+    }
+    .coach-title { font-weight: 700; font-size: 15px; }
+    .coach-sub { font-size: 11px; color: var(--text-muted); }
+    .coach-comment { font-size: 13.5px; line-height: 1.45; color: #eaeaea; }
+
+    .btn-speak {
+      background: #3d3b37;
+      color: #fff;
+      padding: 5px 9px;
+      font-size: 13px;
+      border-radius: 6px;
+      margin-left: auto;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-speak:hover { background: #524f4b; }
+
+    .coach-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+      font-size: 11px;
+    }
+    .meta-pill {
+      background: #302e2b;
+      color: #b8e994;
+      padding: 2px 8px;
+      border-radius: 10px;
+    }
+    .meta-warn {
+      background: #4a3519;
+      color: #ffd984;
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    /* Чат із тренером */
+    .ask-row {
+      display: flex;
+      gap: 6px;
+    }
+    .ask-row input {
+      flex: 1;
+      background: var(--bg-card);
+      color: #fff;
+      border: 1px solid #444;
+      border-radius: 6px;
+      padding: 9px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    .ask-row input:focus { border-color: var(--accent); }
+
+    .opening-badge {
+      font-size: 12px;
+      color: #a8d08d;
+      background: rgba(129, 182, 76, 0.14);
+      padding: 6px 10px;
+      border-radius: 6px;
+      display: none;
+    }
+
+    .status-banner {
+      background: #47381f;
+      color: #ffd984;
+      padding: 10px;
+      border-radius: 6px;
+      text-align: center;
+      font-weight: 700;
+      display: none;
+    }
+
+    /* Історія ходів */
+    .moves-box {
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 10px;
+      height: 130px;
+      overflow-y: auto;
+      font-size: 13px;
+    }
+    .moves-grid {
+      display: grid;
+      grid-template-columns: 34px 1fr 1fr;
+      gap: 4px 8px;
+      align-items: center;
+    }
+    .move-num { color: var(--text-muted); font-size: 12px; }
+    .move-san { padding: 3px 6px; border-radius: 4px; }
+    .move-san.latest { background: #3b3834; font-weight: 700; }
+
+    /* Налаштування і кнопки */
+    .controls-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    select, button {
+      border: none;
+      border-radius: 6px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    select {
+      background: #3d3b37;
+      color: #fff;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      grid-column: span 2;
+      font-size: 14px;
+      padding: 10px;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary {
+      background: #42403d;
+      color: #fff;
+    }
+    .btn-secondary:hover { background: #524f4b; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Збережена статистика SQLite */
+    .stats-box {
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+    .stats-summary {
+      color: #fff;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    /* Модалка перетворення пішака */
+    .promo-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .promo-card {
+      background: var(--bg-panel);
+      padding: 18px;
+      border-radius: 10px;
+      text-align: center;
+    }
+    .promo-choices {
+      display: flex;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .promo-btn {
+      width: 64px;
+      height: 64px;
+      background: #42403d;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .promo-btn:hover { background: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="app-container">
+    <div class="board-section">
+      <div class="eval-bar-wrap" id="eval-bar-wrap">
+        <div class="eval-text" id="eval-text">0.0</div>
+        <div class="eval-fill" id="eval-fill"></div>
+      </div>
+
+      <div class="board-wrapper">
+        <div class="board-grid" id="board-grid"></div>
+        <svg id="arrow-layer" viewBox="0 0 800 800">
+          <defs>
+            <marker id="arrow-green" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto">
+              <polygon points="0 0, 4 2, 0 4" fill="rgba(129, 182, 76, 0.9)" />
+            </marker>
+            <marker id="arrow-gold" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto">
+              <polygon points="0 0, 4 2, 0 4" fill="rgba(240, 193, 92, 0.92)" />
+            </marker>
+          </defs>
+        </svg>
+      </div>
+    </div>
+
+    <div class="side-panel">
+      <div class="header-row">
+        <h1>♟️ ШІ-Тренер</h1>
+        <span class="engine-tag" id="engine-tag">Python AI</span>
+      </div>
+
+      <div class="coach-box" id="coach-box">
+        <div class="coach-header">
+          <div class="coach-avatar" id="coach-avatar">🎓</div>
+          <div>
+            <div class="coach-title" id="coach-label">Тренер готовий</div>
+            <div class="coach-sub" id="coach-sub">Аналіз у реальному часі</div>
+          </div>
+          <button class="btn-speak" onclick="speakCoach()" title="Озвучити пораду">🔊</button>
+        </div>
+        <div class="coach-comment" id="coach-comment">
+          Зробіть перший хід! Я буду оцінювати кожне рішення та підказувати кращі варіанти.
+        </div>
+        <div class="meta-warn" id="coach-warning" style="display:none;"></div>
+        <div class="coach-meta">
+          <span class="meta-pill" id="ai-provider-pill">ШІ: Gemini</span>
+          <span class="meta-pill" id="kb-topic-pill" style="display:none;"></span>
+        </div>
+      </div>
+
+      <div class="ask-row">
+        <input id="ask-input" type="text" maxlength="550" placeholder="Запитайте тренера по позиції..." />
+        <button class="btn-secondary" id="btn-ask" onclick="askCoach()">Запитати</button>
+      </div>
+
+      <div class="opening-badge" id="opening-badge"></div>
+      <div class="status-banner" id="status-banner"></div>
+
+      <div class="moves-box" id="moves-box">
+        <div class="moves-grid" id="moves-grid"></div>
+      </div>
+
+      <div class="controls-row">
+        <button class="btn-secondary" id="btn-hint" onclick="requestHint()">💡 Підказка</button>
+        <button class="btn-secondary" id="btn-undo" onclick="undoMove()">↩ Скасувати</button>
+        <select id="select-color">
+          <option value="white">Грати за Білих</option>
+          <option value="black">Грати за Чорних</option>
+        </select>
+        <select id="select-level">
+          <option value="1">Рівень: Новачок</option>
+          <option value="2" selected>Рівень: Середній</option>
+          <option value="3">Рівень: Сильний</option>
+        </select>
+        <button class="btn-primary" onclick="startNewGame()">▶ Нова партія</button>
+      </div>
+
+      <div class="stats-box" id="stats-box">
+        <div class="stats-summary" id="stats-summary">📊 Статистика (SQLite): завантаження...</div>
+        <div id="stats-recent"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="promo-modal" id="promo-modal" onclick="cancelPromotion(event)">
+    <div class="promo-card" onclick="event.stopPropagation()">
+      <div>Оберіть фігуру для перетворення:</div>
+      <div class="promo-choices" id="promo-choices"></div>
+    </div>
+  </div>
+
+<script>
+let gameState = null;
+let selectedSq = null;
+let lastBadge = null; // { sq, badge, code }
+let arrowData = null; // { uci, color }
+let isBusy = false;
+
+function pieceSVG(char) {
+  const isWhite = char === char.toUpperCase();
+  const fill = isWhite ? "#ffffff" : "#222222";
+  const stroke = isWhite ? "#222222" : "#111111";
+  const detail = isWhite ? "#222222" : "#dddddd";
+  const t = char.toLowerCase();
+
+  let inner = "";
+  if (t === "p") {
+    inner = `
+      <path d="M22.5,9 C19.5,9 17.5,11.2 17.5,14 C17.5,15.8 18.4,17.3 19.7,18.2 C16.5,20 14.5,23.5 14.5,28 L12,35.5 L33,35.5 L30.5,28 C30.5,23.5 28.5,20 25.3,18.2 C26.6,17.3 27.5,15.8 27.5,14 C27.5,11.2 25.5,9 22.5,9 z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>
+      <rect x="10.5" y="35.5" width="24" height="3.5" rx="1.2" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+  } else if (t === "r") {
+    inner = `
+      <path d="M11,11 L11,16 L14,18 L14,31 L11,34 L11,38 L34,38 L34,34 L31,31 L31,18 L34,16 L34,11 L29,11 L29,14 L25,14 L25,11 L20,11 L20,14 L16,14 L16,11 Z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M14,18 L31,18 M14,31 L31,31" stroke="${detail}" stroke-width="1.4"/>`;
+  } else if (t === "n") {
+    inner = `
+      <path d="M14,36 L33,36 L33,32 C33,24 30,17 25,13 L26,8 L21,11 C17,11 13,14 11,19 L13,22 L17,20 C17,22 14,25 14,32 Z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="17.5" cy="15.5" r="1.4" fill="${detail}"/>
+      <rect x="11" y="35.5" width="24" height="3.5" rx="1.2" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+  } else if (t === "b") {
+    inner = `
+      <circle cx="22.5" cy="8" r="2.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>
+      <path d="M15,31 C13,25 16,16 22.5,11 C29,16 32,25 30,31 Z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M19,24 L26,17" stroke="${detail}" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M11,35 C15,32 30,32 34,35 L33,38.5 L12,38.5 Z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>`;
+  } else if (t === "q") {
+    inner = `
+      <circle cx="8" cy="13" r="2.2" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+      <circle cx="15" cy="9.5" r="2.2" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+      <circle cx="22.5" cy="8" r="2.2" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+      <circle cx="30" cy="9.5" r="2.2" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+      <circle cx="37" cy="13" r="2.2" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+      <path d="M9,15 L14,29 L31,29 L36,15 L29,23 L22.5,11 L16,23 Z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>
+      <rect x="12" y="29" width="21" height="4.5" rx="1" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>
+      <rect x="10.5" y="34.5" width="24" height="4" rx="1.2" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+  } else if (t === "k") {
+    inner = `
+      <path d="M22.5,5 L22.5,12 M19,8.5 L26,8.5" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M14,31 C10,24 10,16 17,14 C19.5,13.5 21.5,15.5 22.5,17.5 C23.5,15.5 25.5,13.5 28,14 C35,16 35,24 31,31 Z"
+        fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/>
+      <rect x="11.5" y="31" width="22" height="4" rx="1" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>
+      <rect x="10.5" y="35.5" width="24" height="3.5" rx="1.2" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+  }
+  return `<svg class="piece" viewBox="0 0 45 45">${inner}</svg>`;
+}
+
+// Звуки через Web Audio API
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+function playTone(freq, duration = 0.07, type = "triangle") {
+  try {
+    if (!audioCtx) audioCtx = new AudioCtx();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch (e) {}
+}
+
+function speakCoach() {
+  const text = document.getElementById("coach-comment").textContent;
+  if (!text || !("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "uk-UA";
+  window.speechSynthesis.speak(utter);
+}
+
+function parseFenBoard(fen) {
+  const rows = fen.split(" ")[0].split("/");
+  const board = {};
+  const files = "abcdefgh";
+  for (let r = 0; r < 8; r++) {
+    let f = 0;
+    for (const ch of rows[r]) {
+      if (/\d/.test(ch)) {
+        f += parseInt(ch, 10);
+      } else {
+        const rank = 8 - r;
+        board[files[f] + rank] = ch;
+        f++;
+      }
+    }
+  }
+  return board;
+}
+
+function isPlayerPiece(pieceChar) {
+  if (!pieceChar || !gameState) return false;
+  if (gameState.player_color === "white") return pieceChar === pieceChar.toUpperCase();
+  return pieceChar === pieceChar.toLowerCase();
+}
+
+function renderBoard() {
+  if (!gameState) return;
+  const grid = document.getElementById("board-grid");
+  grid.innerHTML = "";
+
+  const pieces = parseFenBoard(gameState.fen);
+  const flipped = gameState.player_color === "black";
+  const files = flipped ? ["h","g","f","e","d","c","b","a"] : ["a","b","c","d","e","f","g","h"];
+  const ranks = flipped ? [1,2,3,4,5,6,7,8] : [8,7,6,5,4,3,2,1];
+
+  const legalTargets = new Set();
+  if (selectedSq) {
+    for (const uci of gameState.legal_moves) {
+      if (uci.startsWith(selectedSq)) legalTargets.add(uci.slice(2, 4));
+    }
+  }
+
+  const lastFrom = gameState.last_move ? gameState.last_move.slice(0, 2) : null;
+  const lastTo = gameState.last_move ? gameState.last_move.slice(2, 4) : null;
+  const kingChar = gameState.turn === "white" ? "K" : "k";
+
+  ranks.forEach((rank, rIdx) => {
+    files.forEach((file, fIdx) => {
+      const sq = file + rank;
+      const isLight = ("abcdefgh".indexOf(file) + rank) % 2 === 1;
+      const sqEl = document.createElement("div");
+      sqEl.className = "square " + (isLight ? "light" : "dark");
+      sqEl.dataset.sq = sq;
+
+      if (sq === lastFrom || sq === lastTo) sqEl.classList.add("last-move");
+      if (sq === selectedSq) sqEl.classList.add("selected");
+      if (gameState.in_check && pieces[sq] === kingChar) sqEl.classList.add("in-check");
+
+      if (fIdx === 0) {
+        const lbl = document.createElement("span");
+        lbl.className = "coord-rank";
+        lbl.textContent = rank;
+        sqEl.appendChild(lbl);
+      }
+      if (rIdx === 7) {
+        const lbl = document.createElement("span");
+        lbl.className = "coord-file";
+        lbl.textContent = file;
+        sqEl.appendChild(lbl);
+      }
+
+      if (pieces[sq]) {
+        const wrap = document.createElement("div");
+        wrap.innerHTML = pieceSVG(pieces[sq]);
+        const svg = wrap.firstElementChild;
+        if (isPlayerPiece(pieces[sq]) && gameState.status === "playing" && !isBusy) {
+          svg.setAttribute("draggable", "true");
+          svg.addEventListener("dragstart", (e) => {
+            selectedSq = sq;
+            e.dataTransfer.setData("text/plain", sq);
+          });
+        }
+        sqEl.appendChild(svg);
+      }
+
+      if (legalTargets.has(sq)) {
+        const mark = document.createElement("div");
+        mark.className = pieces[sq] ? "legal-capture" : "legal-dot";
+        sqEl.appendChild(mark);
+      }
+
+      if (lastBadge && lastBadge.sq === sq) {
+        const b = document.createElement("div");
+        b.className = `move-badge badge-${lastBadge.code}`;
+        b.textContent = lastBadge.badge;
+        sqEl.appendChild(b);
+      }
+
+      sqEl.addEventListener("click", () => onSquareClick(sq, pieces));
+      sqEl.addEventListener("dragover", (e) => e.preventDefault());
+      sqEl.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const fromSq = e.dataTransfer.getData("text/plain") || selectedSq;
+        if (fromSq && fromSq !== sq) tryMove(fromSq, sq);
+      });
+
+      grid.appendChild(sqEl);
+    });
+  });
+
+  renderArrow();
+}
+
+function renderArrow() {
+  const svg = document.getElementById("arrow-layer");
+  svg.querySelectorAll("line").forEach((el) => el.remove());
+  if (!arrowData || !arrowData.uci || !gameState) return;
+
+  const flipped = gameState.player_color === "black";
+  const toXY = (sq) => {
+    const fileIdx = "abcdefgh".indexOf(sq[0]);
+    const rankNum = parseInt(sq[1], 10);
+    const col = flipped ? 7 - fileIdx : fileIdx;
+    const row = flipped ? rankNum - 1 : 8 - rankNum;
+    return [col * 100 + 50, row * 100 + 50];
+  };
+
+  const [x1, y1] = toXY(arrowData.uci.slice(0, 2));
+  const [x2, y2] = toXY(arrowData.uci.slice(2, 4));
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return;
+  const shorten = 22;
+  const nx2 = x2 - (dx / len) * shorten;
+  const ny2 = y2 - (dy / len) * shorten;
+
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  line.setAttribute("x1", x1);
+  line.setAttribute("y1", y1);
+  line.setAttribute("x2", nx2);
+  line.setAttribute("y2", ny2);
+  line.setAttribute("stroke", arrowData.color === "gold" ? "rgba(240,193,92,0.9)" : "rgba(129,182,76,0.9)");
+  line.setAttribute("stroke-width", "14");
+  line.setAttribute("stroke-linecap", "round");
+  line.setAttribute("marker-end", arrowData.color === "gold" ? "url(#arrow-gold)" : "url(#arrow-green)");
+  svg.appendChild(line);
+}
+
+function onSquareClick(sq, pieces) {
+  if (!gameState || gameState.status !== "playing" || isBusy) return;
+  if (gameState.turn !== gameState.player_color) return;
+
+  if (selectedSq) {
+    if (selectedSq === sq) {
+      selectedSq = null;
+      renderBoard();
+      return;
+    }
+    const matching = gameState.legal_moves.filter((m) => m.startsWith(selectedSq + sq));
+    if (matching.length > 0) {
+      tryMove(selectedSq, sq);
+      return;
+    }
+  }
+
+  if (pieces[sq] && isPlayerPiece(pieces[sq])) {
+    selectedSq = sq;
+  } else {
+    selectedSq = null;
+  }
+  renderBoard();
+}
+
+function tryMove(fromSq, toSq) {
+  const matching = gameState.legal_moves.filter((m) => m.startsWith(fromSq + toSq));
+  if (matching.length === 0) {
+    selectedSq = null;
+    renderBoard();
+    return;
+  }
+
+  if (matching.length > 1) {
+    openPromotionModal(fromSq, toSq);
+    return;
+  }
+
+  sendMove(matching[0]);
+}
+
+function openPromotionModal(fromSq, toSq) {
+  const modal = document.getElementById("promo-modal");
+  const container = document.getElementById("promo-choices");
+  container.innerHTML = "";
+  const isWhite = gameState.player_color === "white";
+  ["q", "r", "b", "n"].forEach((p) => {
+    const btn = document.createElement("button");
+    btn.className = "promo-btn";
+    btn.innerHTML = pieceSVG(isWhite ? p.toUpperCase() : p);
+    btn.onclick = () => {
+      modal.style.display = "none";
+      sendMove(fromSq + toSq + p);
+    };
+    container.appendChild(btn);
+  });
+  modal.style.display = "flex";
+}
+
+function cancelPromotion() {
+  document.getElementById("promo-modal").style.display = "none";
+  selectedSq = null;
+  renderBoard();
+}
+
+async function sendMove(uci) {
+  isBusy = true;
+  selectedSq = null;
+  arrowData = null;
+  setCoachThinking();
+
+  try {
+    const res = await fetch("/api/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_id: gameState.game_id, move: uci }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      updateCoachUI({
+        code: "inaccuracy",
+        badge: "⚠️",
+        label: "Помилка ходу",
+        comment: data.error || "Не вдалося виконати хід.",
+        ai_provider: "Перевірка правил",
+      });
+      return;
+    }
+
+    lastBadge = data.coach && data.coach.code !== "info"
+      ? { sq: uci.slice(2, 4), badge: data.coach.badge, code: data.coach.code }
+      : null;
+
+    arrowData = data.coach && data.coach.best_move_uci
+      ? { uci: data.coach.best_move_uci, color: "green" }
+      : null;
+
+    playTone(data.in_check ? 520 : 280);
+    applyState(data);
+  } catch (e) {
+    updateCoachUI({
+      code: "mistake",
+      badge: "⚠️",
+      label: "Помилка з'єднання",
+      comment: "Сервер не відповідає. Перевірте, чи запущений python app.py.",
+    });
+  } finally {
+    isBusy = false;
+    renderBoard();
+  }
+}
+
+async function askCoach() {
+  if (!gameState || isBusy) return;
+  const input = document.getElementById("ask-input");
+  const question = input.value;
+  isBusy = true;
+  setCoachThinking();
+
+  try {
+    const res = await fetch("/api/ask_coach", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_id: gameState.game_id, question }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      updateCoachUI({
+        code: "inaccuracy",
+        badge: "⚠️",
+        label: "Перевірте запит",
+        comment: data.error || "Помилка запиту.",
+        ai_provider: "Валідація",
+      });
+      return;
+    }
+    input.value = "";
+    updateCoachUI({
+      code: "best",
+      badge: "💬",
+      label: "Відповідь тренера",
+      comment: data.answer,
+      ai_provider: data.ai_provider,
+      ai_warning: data.warning,
+      kb_topic: data.kb_topic,
+    });
+  } catch (e) {
+    updateCoachUI({
+      code: "mistake",
+      badge: "⚠️",
+      label: "Помилка з'єднання",
+      comment: "Сервер не відповідає. Перевірте, чи запущений python app.py.",
+    });
+  } finally {
+    isBusy = false;
+  }
+}
+
+async function requestHint() {
+  if (!gameState || gameState.status !== "playing" || isBusy) return;
+  isBusy = true;
+  setCoachThinking();
+  try {
+    const res = await fetch("/api/hint", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_id: gameState.game_id }),
+    });
+    const hint = await res.json();
+    if (!res.ok || hint.error) {
+      updateCoachUI({
+        code: "inaccuracy",
+        badge: "⚠️",
+        label: "Підказка недоступна",
+        comment: hint.error || "Не вдалося отримати підказку.",
+      });
+      return;
+    }
+    if (hint.best_move_uci) {
+      arrowData = { uci: hint.best_move_uci, color: "gold" };
+      updateCoachUI({
+        code: "best",
+        badge: "💡",
+        label: `Підказка: ${hint.best_san}`,
+        comment: hint.comment,
+        ai_provider: "Шаховий рушій",
+      });
+      renderArrow();
+    }
+  } finally {
+    isBusy = false;
+  }
+}
+
+async function undoMove() {
+  if (!gameState || isBusy) return;
+  isBusy = true;
+  try {
+    const res = await fetch("/api/undo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_id: gameState.game_id }),
+    });
+    const data = await res.json();
+    lastBadge = null;
+    arrowData = null;
+    selectedSq = null;
+    applyState(data);
+  } finally {
+    isBusy = false;
+  }
+}
+
+async function startNewGame() {
+  isBusy = true;
+  selectedSq = null;
+  lastBadge = null;
+  arrowData = null;
+  const color = document.getElementById("select-color").value;
+  const level = parseInt(document.getElementById("select-level").value, 10);
+
+  try {
+    const res = await fetch("/api/new_game", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ color, level }),
+    });
+    const data = await res.json();
+    applyState(data);
+  } catch (e) {
+    updateCoachUI({
+      code: "mistake",
+      badge: "⚠️",
+      label: "Немає зв'язку з сервером",
+      comment: "Запустіть сервер командою python app.py та оновіть сторінку.",
+    });
+  } finally {
+    isBusy = false;
+  }
+}
+
+function setCoachThinking() {
+  document.getElementById("coach-label").textContent = "Тренер аналізує...";
+  document.getElementById("coach-avatar").textContent = "⏳";
+}
+
+function updateCoachUI(coach) {
+  if (!coach) return;
+  const box = document.getElementById("coach-box");
+  box.className = "coach-box code-" + (coach.code || "info");
+  document.getElementById("coach-avatar").textContent = coach.badge || "🎓";
+  document.getElementById("coach-label").textContent = coach.label || "Тренер";
+  document.getElementById("coach-comment").textContent = coach.comment || "";
+
+  const warnEl = document.getElementById("coach-warning");
+  if (coach.ai_warning) {
+    warnEl.style.display = "block";
+    warnEl.textContent = "⚠️ " + coach.ai_warning;
+  } else {
+    warnEl.style.display = "none";
+  }
+
+  document.getElementById("ai-provider-pill").textContent =
+    "ШІ: " + (coach.ai_provider || "Gemini");
+
+  const kbEl = document.getElementById("kb-topic-pill");
+  if (coach.kb_topic) {
+    kbEl.style.display = "inline-block";
+    kbEl.textContent = "📚 " + coach.kb_topic;
+  } else {
+    kbEl.style.display = "none";
+  }
+}
+
+function applyState(data) {
+  gameState = data;
+
+  const barWrap = document.getElementById("eval-bar-wrap");
+  const fill = document.getElementById("eval-fill");
+  const evalText = document.getElementById("eval-text");
+  barWrap.classList.toggle("flipped", data.player_color === "black");
+  fill.style.height = data.eval_percent + "%";
+  evalText.textContent = data.eval_text;
+
+  document.getElementById("engine-tag").textContent = data.using_stockfish ? "Stockfish" : "Python AI";
+
+  const opBadge = document.getElementById("opening-badge");
+  if (data.opening) {
+    opBadge.style.display = "block";
+    opBadge.textContent = "📖 Дебют: " + data.opening;
+  } else {
+    opBadge.style.display = "none";
+  }
+
+  const statusBanner = document.getElementById("status-banner");
+  if (data.status === "gameover") {
+    statusBanner.style.display = "block";
+    statusBanner.textContent = data.result_text;
+  } else {
+    statusBanner.style.display = "none";
+  }
+
+  if (data.stats) {
+    const s = data.stats;
+    document.getElementById("stats-summary").textContent =
+      `📊 Партій: ${s.total_games} (🏆 ${s.wins} / 🤝 ${s.draws} / ❌ ${s.losses}) · Кращих ходів: ${s.total_best} · Зевків: ${s.total_blunders}`;
+    document.getElementById("stats-recent").innerHTML = s.recent.length
+      ? s.recent
+          .slice(0, 3)
+          .map((g) => `• ${g.date} (${g.color}): <b>${g.result}</b> — ${g.opening}`)
+          .join("<br>")
+      : "Ще немає завершених чи зіграних партій.";
+  }
+
+  updateCoachUI(data.coach);
+  renderMoveHistory(data.san_history);
+  renderBoard();
+}
+
+function renderMoveHistory(history) {
+  const grid = document.getElementById("moves-grid");
+  grid.innerHTML = "";
+  for (let i = 0; i < history.length; i += 2) {
+    const num = document.createElement("div");
+    num.className = "move-num";
+    num.textContent = (i / 2 + 1) + ".";
+    grid.appendChild(num);
+
+    const w = document.createElement("div");
+    w.className = "move-san" + (i === history.length - 1 ? " latest" : "");
+    w.textContent = history[i];
+    grid.appendChild(w);
+
+    const b = document.createElement("div");
+    b.className = "move-san" + (i + 1 === history.length - 1 ? " latest" : "");
+    b.textContent = history[i + 1] || "";
+    grid.appendChild(b);
+  }
+  const box = document.getElementById("moves-box");
+  box.scrollTop = box.scrollHeight;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("ask-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") askCoach();
+  });
+  startNewGame();
+});
+</script>
+</body>
+</html>
