@@ -171,9 +171,11 @@ def make_move():
     if player_move not in board.legal_moves:
         return jsonify({"error": "Цей хід заборонений правилами шахів."}), 400
 
-    # 1. Аналіз позиції ДО ходу
+    # 1. Швидкий аналіз позиції ДО ходу для тренера (макс. 0.4 с)
     board_before = board.copy()
-    best_move, best_eval_white, second_gap = engine.analyze_position(board_before, depth=3)
+    best_move, best_eval_white, second_gap = engine.analyze_position(
+        board_before, depth=3, time_limit=0.4
+    )
 
     # 2. Виконуємо хід гравця
     player_san = board.san(player_move)
@@ -181,8 +183,10 @@ def make_move():
     game["uci_history"].append(player_move.uci())
     game["san_history"].append(player_san)
 
-    # 3. Оцінюємо позицію ПІСЛЯ ходу
-    _, actual_eval_white, _ = engine.analyze_position(board, depth=3)
+    # 3. Один пошук ПІСЛЯ ходу дає і оцінку ходу гравця, і найкращу відповідь бота
+    bot_best_move, actual_eval_white, _ = engine.analyze_position(
+        board, depth=3, time_limit=0.45
+    )
     game["last_eval_white"] = actual_eval_white
 
     local_feedback = evaluate_player_move(
@@ -204,6 +208,7 @@ def make_move():
     # Збагачуємо коментар через Gemini API (+ база знань + запасний план)
     board_after_player = board.copy()
     opening = detect_opening(game["uci_history"])
+    game["opening"] = opening
     feedback = enrich_feedback_with_llm(
         board_before=board_before,
         board_after=board_after_player,
@@ -212,21 +217,27 @@ def make_move():
         opening=opening,
     )
 
-    # 4. Хід бота, якщо гра триває
+    # 4. Хід бота, якщо гра ще не завершилася
     if not board.is_game_over():
-        bot_move = engine.pick_bot_move(board, level=game["level"])
+        bot_move = (
+            bot_best_move
+            if game["level"] == 3 and bot_best_move
+            else engine.pick_bot_move(board, level=game["level"])
+        )
         if bot_move:
             bot_san = board.san(bot_move)
             board.push(bot_move)
             game["uci_history"].append(bot_move.uci())
             game["san_history"].append(bot_san)
-            _, eval_after_bot, _ = engine.analyze_position(board, depth=2)
+            _, eval_after_bot, _ = engine.analyze_position(
+                board, depth=2, time_limit=0.2
+            )
             game["last_eval_white"] = eval_after_bot
+            game["opening"] = detect_opening(game["uci_history"])
 
-    # 5. Зберігаємо прогрес в SQLite
+    # 5. Зберігаємо прогрес в SQLite та повертаємо оновлений стан у браузер
     save_game_record(game, determine_result_label(board, game["player_color"]))
     return jsonify(build_state_payload(game, feedback))
-
 
 @app.route("/api/ask_coach", methods=["POST"])
 def ask_coach():

@@ -2,6 +2,7 @@ import os
 import random
 import shutil
 import threading
+import time
 import chess
 import chess.engine
 
@@ -17,7 +18,6 @@ PIECE_VALUES = {
     chess.KING: 20000,
 }
 
-# Позиційні таблиці (з погляду білих: індекс 0 = a8, індекс 63 = h1)
 PAWN_PST = [
      0,  0,  0,  0,  0,  0,  0,  0,
     50, 50, 50, 50, 50, 50, 50, 50,
@@ -94,8 +94,11 @@ PST_MAP = {
 }
 
 
+class SearchTimeout(Exception):
+    pass
+
+
 def evaluate_white(board: chess.Board) -> int:
-    """Статична оцінка в сантипішаках з позиції білих (+ добре для білих)."""
     score = 0
     for sq, piece in board.piece_map().items():
         val = PIECE_VALUES[piece.piece_type]
@@ -103,11 +106,9 @@ def evaluate_white(board: chess.Board) -> int:
         file = chess.square_file(sq)
         pst = PST_MAP[piece.piece_type]
         if piece.color == chess.WHITE:
-            pst_idx = (7 - rank) * 8 + file
-            score += val + pst[pst_idx]
+            score += val + pst[(7 - rank) * 8 + file]
         else:
-            pst_idx = rank * 8 + file
-            score -= val + pst[pst_idx]
+            score -= val + pst[rank * 8 + file]
     return score
 
 
@@ -116,7 +117,9 @@ def evaluate_side(board: chess.Board) -> int:
     return s if board.turn == chess.WHITE else -s
 
 
-def move_order_score(board: chess.Board, move: chess.Move) -> int:
+def move_order_score(board: chess.Board, move: chess.Move, pv_move: chess.Move | None = None) -> int:
+    if pv_move and move == pv_move:
+        return 100000
     score = 0
     if board.is_capture(move):
         victim = board.piece_at(move.to_square)
@@ -129,39 +132,31 @@ def move_order_score(board: chess.Board, move: chess.Move) -> int:
     return score
 
 
-def ordered_moves(board: chess.Board, captures_only: bool = False):
+def ordered_moves(board: chess.Board, captures_only: bool = False, pv_move: chess.Move | None = None):
     moves = [m for m in board.legal_moves if (not captures_only or board.is_capture(m))]
-    moves.sort(key=lambda m: move_order_score(board, m), reverse=True)
+    moves.sort(key=lambda m: move_order_score(board, m, pv_move), reverse=True)
     return moves
 
 
-def quiescence(board: chess.Board, alpha: int, beta: int, ply: int, q_depth: int) -> int:
+def quiescence(board: chess.Board, alpha: int, beta: int, ply: int, q_depth: int, deadline: float, state: list) -> int:
+    state[0] += 1
+    if (state[0] & 255) == 0 and time.perf_counter() > deadline:
+        raise SearchTimeout()
+
     if board.is_checkmate():
         return -MATE_SCORE + ply
-    if (
-        board.is_stalemate()
-        or board.is_insufficient_material()
-        or board.is_fifty_moves()
-        or board.can_claim_threefold_repetition()
-    ):
-        return 0
 
-    in_check = board.is_check()
-    if not in_check:
-        stand_pat = evaluate_side(board)
-        if q_depth <= 0:
-            return stand_pat
-        if stand_pat >= beta:
-            return beta
-        if stand_pat > alpha:
-            alpha = stand_pat
-    elif q_depth <= 0:
-        return evaluate_side(board)
+    stand_pat = evaluate_side(board)
+    if q_depth <= 0:
+        return stand_pat
+    if stand_pat >= beta:
+        return beta
+    if stand_pat > alpha:
+        alpha = stand_pat
 
-    moves = ordered_moves(board, captures_only=not in_check)
-    for move in moves:
+    for move in ordered_moves(board, captures_only=True):
         board.push(move)
-        score = -quiescence(board, -beta, -alpha, ply + 1, q_depth - 1)
+        score = -quiescence(board, -beta, -alpha, ply + 1, q_depth - 1, deadline, state)
         board.pop()
         if score >= beta:
             return beta
@@ -170,23 +165,22 @@ def quiescence(board: chess.Board, alpha: int, beta: int, ply: int, q_depth: int
     return alpha
 
 
-def negamax(board: chess.Board, depth: int, alpha: int, beta: int, ply: int) -> int:
+def negamax(board: chess.Board, depth: int, alpha: int, beta: int, ply: int, deadline: float, state: list) -> int:
+    state[0] += 1
+    if (state[0] & 255) == 0 and time.perf_counter() > deadline:
+        raise SearchTimeout()
+
     if board.is_checkmate():
         return -MATE_SCORE + ply
-    if (
-        board.is_stalemate()
-        or board.is_insufficient_material()
-        or board.is_fifty_moves()
-        or board.can_claim_threefold_repetition()
-    ):
+    if board.is_stalemate() or board.is_insufficient_material() or board.is_fifty_moves() or board.is_repetition(3):
         return 0
     if depth <= 0:
-        return quiescence(board, alpha, beta, ply, q_depth=2)
+        return quiescence(board, alpha, beta, ply, q_depth=1, deadline=deadline, state=state)
 
     best = -MATE_SCORE - 100
     for move in ordered_moves(board):
         board.push(move)
-        score = -negamax(board, depth - 1, -beta, -alpha, ply + 1)
+        score = -negamax(board, depth - 1, -beta, -alpha, ply + 1, deadline, state)
         board.pop()
         if score > best:
             best = score
@@ -211,12 +205,10 @@ class ChessEngineWrapper:
     def using_stockfish(self) -> bool:
         return self.sf_engine is not None
 
-    def analyze_position(self, board: chess.Board, depth: int = 3):
+    def analyze_position(self, board: chess.Board, depth: int = 3, time_limit: float = 0.55):
         """
-        Повертає:
-        - best_move: chess.Move або None
-        - eval_white: int (в сантипішаках з точки зору білих)
-        - second_best_gap: int (різниця між 1-м і 2-м найкращим ходом)
+        Ітеративне заглиблення з жорстким лімітом часу (ніколи не зависає).
+        Повертає: (best_move, eval_white, second_best_gap)
         """
         if board.is_game_over():
             if board.is_checkmate():
@@ -228,10 +220,9 @@ class ChessEngineWrapper:
         if self.sf_engine is not None:
             with self.lock:
                 try:
-                    sf_depth = max(8, depth * 4)
                     info = self.sf_engine.analyse(
                         board,
-                        chess.engine.Limit(depth=sf_depth),
+                        chess.engine.Limit(time=min(0.4, time_limit)),
                         multipv=2,
                     )
                     if isinstance(info, list) and len(info) > 0:
@@ -247,36 +238,55 @@ class ChessEngineWrapper:
                 except Exception:
                     self.sf_engine = None
 
-        # Pure Python Negamax
-        scored = []
-        alpha = -MATE_SCORE - 1000
-        beta = MATE_SCORE + 1000
-        for move in ordered_moves(board):
-            board.push(move)
-            score = -negamax(board, depth - 1, -beta, -alpha, ply=1)
-            board.pop()
-            scored.append((score, move))
-            if score > alpha:
-                alpha = score
+        # Працюємо на копії дошки, щоб переривання за часом ніколи не пошкодило основну гру
+        search_board = board.copy()
+        deadline = time.perf_counter() + time_limit
+        state = [0]
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        best_score_side, best_move = scored[0]
-        gap = (best_score_side - scored[1][0]) if len(scored) > 1 else 0
-        eval_white = best_score_side if board.turn == chess.WHITE else -best_score_side
-        return best_move, eval_white, gap
+        best_move = next(iter(search_board.legal_moves))
+        best_eval_white = evaluate_white(search_board)
+        best_gap = 0
+
+        for cur_depth in range(1, depth + 1):
+            try:
+                scored = []
+                alpha = -MATE_SCORE - 1000
+                beta = MATE_SCORE + 1000
+                for move in ordered_moves(search_board, pv_move=best_move):
+                    if time.perf_counter() > deadline and cur_depth > 1:
+                        raise SearchTimeout()
+                    search_board.push(move)
+                    score = -negamax(search_board, cur_depth - 1, -beta, -alpha, 1, deadline, state)
+                    search_board.pop()
+                    scored.append((score, move))
+                    if score > alpha:
+                        alpha = score
+
+                scored.sort(key=lambda x: x[0], reverse=True)
+                best_score_side, best_move = scored[0]
+                best_gap = (best_score_side - scored[1][0]) if len(scored) > 1 else 0
+                best_eval_white = best_score_side if search_board.turn == chess.WHITE else -best_score_side
+            except SearchTimeout:
+                break
+
+        return best_move, best_eval_white, best_gap
 
     def pick_bot_move(self, board: chess.Board, level: int = 2) -> chess.Move | None:
         if board.is_game_over():
             return None
 
         if level == 1:
-            # Новачок: бере топ-3 ходи на глибині 1-2 і може помилитись
-            moves = ordered_moves(board)
+            search_board = board.copy()
+            deadline = time.perf_counter() + 0.25
+            state = [0]
             scored = []
-            for move in moves:
-                board.push(move)
-                score = -negamax(board, 1, -MATE_SCORE, MATE_SCORE, ply=1)
-                board.pop()
+            for move in ordered_moves(search_board):
+                search_board.push(move)
+                try:
+                    score = -negamax(search_board, 1, -MATE_SCORE, MATE_SCORE, 1, deadline, state)
+                except SearchTimeout:
+                    score = -evaluate_side(search_board)
+                search_board.pop()
                 scored.append((score, move))
             scored.sort(key=lambda x: x[0], reverse=True)
             top_k = scored[: min(3, len(scored))]
@@ -284,7 +294,8 @@ class ChessEngineWrapper:
             return random.choices([m for _, m in top_k], weights=weights, k=1)[0]
 
         depth = 2 if level == 2 else 3
-        best_move, _, _ = self.analyze_position(board, depth=depth)
+        limit = 0.25 if level == 2 else 0.45
+        best_move, _, _ = self.analyze_position(board, depth=depth, time_limit=limit)
         return best_move
 
     @staticmethod

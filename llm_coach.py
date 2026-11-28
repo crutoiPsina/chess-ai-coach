@@ -68,7 +68,7 @@ def retrieve_relevant_knowledge(
 
 def _call_gemini(system_prompt: str, user_prompt: str) -> tuple[str | None, str | None]:
     """
-    Викликає Google Gemini API з повторними спробами при 429 або 503.
+    Викликає Google Gemini API з таймаутом 10 с та повторними спробами при 429/503.
     Повертає (текст_відповіді, текст_помилки_українською).
     """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -79,7 +79,11 @@ def _call_gemini(system_prompt: str, user_prompt: str) -> tuple[str | None, str 
     if genai is None or types is None:
         return None, "Не встановлено бібліотеку google-genai."
 
-    client = genai.Client(api_key=api_key)
+    # Таймаут 10_000 мс (10 секунд), щоб запит ніколи не зависав нескінченно
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=10_000),
+    )
     max_attempts = 3
 
     for attempt in range(1, max_attempts + 1):
@@ -101,20 +105,26 @@ def _call_gemini(system_prompt: str, user_prompt: str) -> tuple[str | None, str 
             status_code = getattr(err, "code", None)
             err_msg = str(err)
 
-            # Якщо сервер повернув 429 (ліміт) або 503 (перевантаження) — чекаємо 2 с і повторюємо
-            is_retryable = status_code in (429, 503) or "429" in err_msg or "503" in err_msg
-            if is_retryable and attempt < max_attempts:
+            is_503 = status_code == 503 or "503" in err_msg
+            is_429 = status_code == 429 or "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg
+
+            # При 503 пробуємо ще (до 3 спроб), при 429 робимо максимум 1 короткий повтор, щоб не гальмувати гру
+            if is_503 and attempt < max_attempts:
                 time.sleep(2)
+                continue
+            if is_429 and attempt == 1:
+                time.sleep(1.5)
                 continue
 
             if status_code in (400, 401, 403) or "API_KEY_INVALID" in err_msg or "API key" in err_msg:
                 return None, "Невірний або недійсний GEMINI_API_KEY."
-            if is_retryable:
-                return None, "Сервер Gemini тимчасово перевантажений (429/503)."
-            return None, "Не вдалося підключитися до Gemini API (перевірте інтернет)."
+            if is_429:
+                return None, "Вичерпано безкоштовний ліміт запитів Gemini (429)."
+            if is_503:
+                return None, "Сервер Gemini тимчасово перевантажений (503)."
+            return None, "Не вдалося підключитися до Gemini API (таймаут або немає інтернету)."
 
     return None, "Сервіс Gemini не відповів."
-
 
 def _call_groq_backup(system_prompt: str, user_prompt: str) -> str | None:
     """Запасний хмарний план №1 (Groq API), якщо в .env задано GROQ_API_KEY."""
